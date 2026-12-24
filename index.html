@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Reader</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<style>
+:root{--bg:#dfe4ea;--bar:#fff;--page:#fff;--ink:#1b2430;--line:#c3ccd6;--accent:#1f5fbf}
+[data-theme="dark"]{--bg:#000;--bar:#111;--page:#000;--ink:#e6e6e6;--line:#333;--accent:#7fb0ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif}
+header{position:sticky;top:0;z-index:1;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:10px;background:var(--bar);border-bottom:1px solid var(--line)}
+button,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+button{cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#pageNum{width:70px;text-align:center}
+.pager{grid-column:2;display:flex;gap:8px;align-items:center;justify-content:center}
+#back{grid-column:1;grid-row:1;justify-self:start;display:flex;padding:8px}
+#settings{grid-column:3;grid-row:1;justify-self:end;display:flex;padding:8px}
+#overlay{position:fixed;inset:0;z-index:2;background:#0008}
+#nav{position:fixed;top:0;right:0;bottom:0;z-index:3;width:min(280px,85vw);display:flex;flex-direction:column;gap:12px;padding:16px;overflow-y:auto;background:var(--bar);border-left:1px solid var(--line);transform:translateX(100%);visibility:hidden;transition:transform .25s,visibility .25s}
+#nav.open{transform:none;visibility:visible}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{padding:4px 8px}
+header button,header input{font-size:14px;line-height:20px;padding:3px 10px}
+header #back,header #settings{padding:4px}
+header svg{width:18px;height:18px}
+#pageNum{width:56px}
+#total{font-size:14px}
+header #prev,header #next{font-size:20px;min-width:32px}
+@media (max-width:600px){
+  .pager{gap:6px}
+}
+html,body{overscroll-behavior:contain}
+main{overflow-x:clip;min-height:80vh}
+select{font:inherit;color:inherit;background:var(--bar);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+@media (prefers-reduced-motion:reduce){#nav{transition:none}}
+#color{width:42px;height:36px;padding:3px;cursor:pointer}
+main{padding:20px}
+canvas{max-width:100%}
+#msg{text-align:center;margin:16px}
+#library{width:100%;max-width:560px;margin:0 auto;padding:24px 16px;text-align:center}
+#list{list-style:none;padding:0;text-align:left}
+#list li{display:flex;gap:8px;margin-bottom:8px}
+#list button{padding:14px;background:var(--bar)}
+#list .name{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+canvas{display:block;margin:0 auto;box-shadow:0 2px 12px #0004}
+[data-theme="dark"] canvas{filter:invert(1) hue-rotate(180deg)}
+#text{color:var(--text-color,var(--ink));max-width:70ch;margin:0 auto;padding:32px;background:var(--page);font-family:Georgia,serif;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media (max-width:1024px){
+  body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+  main{flex:1;display:flex;flex-direction:column;padding:0}
+  #text{flex:1;width:100%;max-width:none;margin:0;padding:20px}
+}
+</style>
+</head>
+<body>
+<header>
+  <button id="back" data-reader hidden aria-label="Home" title="Home">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg>
+  </button>
+  <div class="pager" data-reader hidden>
+    <button id="prev" aria-label="Previous page" disabled>‹</button>
+    <input type="number" id="pageNum" min="1" value="1" aria-label="Page number" disabled>
+    <span id="total">of 0</span>
+    <button id="next" aria-label="Next page" disabled>›</button>
+  </div>
+  <button id="settings" data-reader hidden aria-label="Settings" aria-controls="nav" aria-expanded="false">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-2.91 1.2V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-2.91-1.2l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0-1.2-2.91H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.2-2.91l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 2.91-1.2V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 2.91 1.2l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0 1.2 2.91H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+  </button>
+</header>
+<div id="overlay" hidden></div>
+<aside id="nav" aria-label="Settings" inert>
+  <div class="row"><strong>Settings</strong><button id="close" aria-label="Close settings">✕</button></div>
+  <div class="row">
+    <button id="smaller" aria-label="Decrease size">A−</button>
+    <span id="size"></span>
+    <button id="bigger" aria-label="Increase size">A+</button>
+  </div>
+  <label class="row">Swipe
+    <select id="swipe">
+      <option value="x">Left / right</option>
+      <option value="y">Up / down</option>
+    </select>
+  </label>
+  <button id="mode">Text view</button>
+  <button id="theme">Light mode</button>
+  <label class="row">Text color <input type="color" id="color"></label>
+  <button id="resetColor" disabled>Reset text color</button>
+</aside>
+<main>
+  <section id="library">
+    <button id="add">Upload PDFs</button>
+    <input type="file" id="file" accept="application/pdf" multiple hidden>
+    <p id="empty">Upload one or more PDFs, or drop them here.</p>
+    <ul id="list"></ul>
+  </section>
+  <p id="msg" role="alert" hidden></p>
+  <canvas id="canvas" hidden></canvas>
+  <article id="text" hidden></article>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let pdf = null, page = 1, fontSize = 18, textMode = false, job = 0, task = null;
+
+// Last page read in each PDF, matched by file name and size
+let bookKey = '';
+const keyFor = f => 'page:' + f.name + ':' + f.size;
+
+async function render() {
+  $('size').textContent = fontSize + 'px';
+  if (!pdf) return;
+  const id = ++job;
+  try { localStorage.setItem(bookKey, page); } catch (e) {}
+  if (task) task.cancel();
+  $('pageNum').value = page;
+  $('prev').disabled = page <= 1;
+  $('next').disabled = page >= pdf.numPages;
+  $('msg').hidden = true;
+  $('canvas').hidden = textMode;
+  $('text').hidden = !textMode;
+  try {
+    const p = await pdf.getPage(page);
+    if (id !== job) return;
+    if (textMode) {
+      const content = await p.getTextContent();
+      if (id !== job) return;
+      const str = toParagraphs(content.items);
+      $('text').style.fontSize = fontSize + 'px';
+      $('text').textContent = str.trim() || 'This page has no selectable text (it may be a scan). Switch to Page view.';
+    } else {
+      const base = p.getViewport({ scale: 1 });
+      const fit = Math.min(($('canvas').parentElement.clientWidth - 40) / base.width, 1.5);
+      const vp = p.getViewport({ scale: fit });
+      const dpr = window.devicePixelRatio || 1;
+      const c = $('canvas');
+      c.width = vp.width * dpr;
+      c.height = vp.height * dpr;
+      c.style.width = vp.width + 'px';
+      c.style.height = vp.height + 'px';
+      task = p.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: [dpr, 0, 0, dpr, 0, 0] });
+      await task.promise;
+    }
+  } catch (e) {
+    if (e.name !== 'RenderingCancelledException') showError('This page could not be displayed.');
+  }
+}
+
+// Join the PDF's fixed lines into paragraphs so text can wrap at any size
+function toParagraphs(items) {
+  let out = '', lastY = null;
+  for (const i of items) {
+    if (!i.str.trim()) { if (out && !/\s$/.test(out)) out += ' '; continue; }
+    const y = i.transform[5];
+    const h = i.height || 10;
+    if (lastY !== null && Math.abs(lastY - y) > h * 0.5) {
+      if (Math.abs(lastY - y) > h * 1.8) out = out.trimEnd() + '\n\n';
+      else if (!/\s$/.test(out)) out += ' ';
+    }
+    out += i.str;
+    lastY = y;
+  }
+  return out;
+}
+
+function showError(text) {
+  $('msg').textContent = text;
+  $('msg').hidden = false;
+}
+
+let loading = 0;
+const files = [];
+
+function addFiles(list) {
+  let skipped = 0;
+  for (const f of list) {
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) { skipped++; continue; }
+    if (files.some(x => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified)) continue;
+    files.push(f);
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.textContent = f.name;
+    b.className = 'name';
+    b.onclick = () => load(f);
+    const del = document.createElement('button');
+    del.textContent = 'Delete';
+    del.setAttribute('aria-label', 'Delete ' + f.name);
+    del.onclick = () => {
+      loading++; // stop this file from opening if it is still loading
+      files.splice(files.indexOf(f), 1);
+      try { localStorage.removeItem(keyFor(f)); } catch (e) {}
+      li.remove();
+      $('empty').hidden = files.length > 0;
+      $('msg').hidden = true;
+    };
+    li.append(b, del);
+    $('list').append(li);
+  }
+  $('empty').hidden = files.length > 0;
+  $('msg').hidden = true;
+  if (skipped) showError('Only PDF files can be added.');
+}
+
+function showReader(on) {
+  document.querySelectorAll('[data-reader]').forEach(el => el.hidden = !on);
+  $('library').hidden = on;
+  setTheme(on ? readerTheme : 'dark'); // the home screen is always dark
+  $('msg').hidden = true;
+  if (!on) $('canvas').hidden = $('text').hidden = true;
+  scrollTo(0, 0);
+}
+
+function setNav(open) {
+  $('nav').classList.toggle('open', open);
+  $('nav').inert = !open;
+  $('overlay').hidden = !open;
+  $('settings').setAttribute('aria-expanded', open);
+}
+$('settings').onclick = () => { setNav(true); $('close').focus(); };
+$('close').onclick = $('overlay').onclick = () => { setNav(false); $('settings').focus(); };
+
+function back() {
+  setNav(false);
+  loading++;
+  job++;
+  if (task) task.cancel();
+  if (pdf) pdf.destroy();
+  pdf = null;
+  showReader(false);
+}
+
+async function load(file) {
+  const ticket = ++loading;
+  $('msg').hidden = true;
+  try {
+    const data = await file.arrayBuffer();
+    // isEvalSupported:false blocks a known script-injection flaw in this PDF.js version
+    const doc = await pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
+    if (ticket !== loading) { doc.destroy(); return; } // another file was picked meanwhile
+    pdf = doc;
+    bookKey = keyFor(file);
+    let saved = 1;
+    try { saved = parseInt(localStorage.getItem(bookKey), 10) || 1; } catch (e) {}
+    page = Math.min(Math.max(saved, 1), pdf.numPages);
+    $('total').textContent = 'of ' + pdf.numPages;
+    $('pageNum').max = pdf.numPages;
+    $('pageNum').disabled = false;
+    showReader(true);
+    render();
+  } catch (e) {
+    if (ticket !== loading) return;
+    showError(e.name === 'PasswordException'
+      ? 'This PDF is password-protected. Open an unlocked copy.'
+      : 'That file could not be read. Choose a valid PDF.');
+  }
+}
+
+function goTo(n) {
+  if (!pdf) return;
+  page = Math.min(Math.max(n || 1, 1), pdf.numPages);
+  const done = render();
+  scrollTo(0, 0);
+  return done;
+}
+
+function resize(dir) {
+  fontSize = Math.min(Math.max(fontSize + dir * 2, 12), 40);
+  textMode = true; // only reflowed text can grow downward
+  $('mode').textContent = 'Page view';
+  render();
+}
+
+// An empty color means "follow the light or dark theme"
+let textColor = '';
+
+function setColor(c) {
+  textColor = /^#[0-9a-f]{6}$/i.test(c) ? c : '';
+  if (textColor) $('text').style.setProperty('--text-color', textColor);
+  else $('text').style.removeProperty('--text-color');
+  $('color').value = textColor || (document.documentElement.dataset.theme === 'dark' ? '#e6e6e6' : '#1b2430');
+  $('resetColor').disabled = !textColor;
+}
+
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode';
+  setColor(textColor);
+}
+
+$('add').onclick = () => $('file').click();
+$('file').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+$('back').onclick = back;
+$('prev').onclick = () => goTo(page - 1);
+$('next').onclick = () => goTo(page + 1);
+$('pageNum').onchange = e => goTo(parseInt(e.target.value, 10));
+$('smaller').onclick = () => resize(-1);
+$('bigger').onclick = () => resize(1);
+$('color').oninput = e => {
+  setColor(e.target.value);
+  if (!textMode) {
+    textMode = true; // page view is a drawn image, so its text can't be recolored
+    $('mode').textContent = 'Page view';
+    render();
+  }
+};
+$('resetColor').onclick = () => setColor('');
+$('mode').onclick = () => {
+  textMode = !textMode;
+  $('mode').textContent = textMode ? 'Page view' : 'Text view';
+  render();
+};
+$('theme').onclick = () => {
+  readerTheme = readerTheme === 'dark' ? 'light' : 'dark';
+  setTheme(readerTheme);
+};
+
+addEventListener('keydown', e => {
+  if ($('nav').classList.contains('open')) {
+    if (e.key === 'Escape') $('close').click();
+    return;
+  }
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowLeft') goTo(page - 1);
+  if (e.key === 'ArrowRight') goTo(page + 1);
+});
+// Swipe: left or up shows the next page, right or down the previous one
+let start = null;
+const main = document.querySelector('main');
+main.addEventListener('touchstart', e => {
+  start = null;
+  if (!pdf || e.touches.length > 1 || (window.visualViewport && visualViewport.scale > 1.01)) return;
+  const t = e.touches[0];
+  start = {
+    x: t.clientX,
+    y: t.clientY,
+    top: scrollY <= 2,
+    bottom: scrollY + innerHeight >= document.documentElement.scrollHeight - 2
+  };
+}, { passive: true });
+main.addEventListener('touchcancel', () => start = null);
+main.addEventListener('touchend', async e => {
+  if (!start) return;
+  const s = start, t = e.changedTouches[0];
+  start = null;
+  const dx = t.clientX - s.x, dy = t.clientY - s.y;
+  const vertical = $('swipe').value === 'y';
+  const d = vertical ? dy : dx;
+  if (Math.abs(d) < 60 || Math.abs(d) < Math.abs(vertical ? dx : dy) * 1.5) return;
+  // On a tall page, up/down turns the page only from its top or bottom edge
+  if (vertical && !(d < 0 ? s.bottom : s.top)) return;
+  const n = page + (d < 0 ? 1 : -1);
+  if (n < 1 || n > pdf.numPages) return;
+  await goTo(n);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const from = (d < 0 ? 40 : -40) + 'px';
+  $(textMode ? 'text' : 'canvas').animate(
+    [{ transform: vertical ? `translateY(${from})` : `translateX(${from})`, opacity: 0.3 }, { transform: 'none', opacity: 1 }],
+    { duration: 200, easing: 'ease-out' });
+});
+
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); if (!pdf) addFiles(e.dataTransfer.files); });
+addEventListener('resize', () => { if (!textMode) render(); });
+
+let readerTheme = 'dark';
+setTheme('dark');
+render();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
