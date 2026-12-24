@@ -180,12 +180,34 @@ function showError(text) {
 let loading = 0;
 const files = [];
 
-function addFiles(list) {
+// Uploaded PDFs are kept on this device in IndexedDB
+const idFor = f => f.name + '|' + f.size + '|' + f.lastModified;
+const db = new Promise((ok, fail) => {
+  const req = indexedDB.open('pdf-reader', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('files');
+  req.onsuccess = () => ok(req.result);
+  req.onerror = () => fail(req.error);
+});
+db.catch(() => {});
+
+async function store(mode, action) {
+  const d = await db;
+  return new Promise((ok, fail) => {
+    const tx = d.transaction('files', mode);
+    const req = action(tx.objectStore('files'));
+    tx.oncomplete = () => ok(req.result);
+    tx.onabort = () => fail(tx.error);
+  });
+}
+
+function addFiles(list, save = true) {
   let skipped = 0;
   for (const f of list) {
     if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) { skipped++; continue; }
     if (files.some(x => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified)) continue;
     files.push(f);
+    if (save) store('readwrite', s => s.put(f, idFor(f)))
+      .catch(() => showError('"' + f.name + '" could not be saved. It will be gone when you close the app.'));
     const li = document.createElement('li');
     const b = document.createElement('button');
     b.textContent = f.name;
@@ -197,6 +219,7 @@ function addFiles(list) {
     del.onclick = () => {
       loading++; // stop this file from opening if it is still loading
       files.splice(files.indexOf(f), 1);
+      store('readwrite', s => s.delete(idFor(f))).catch(() => showError('The saved copy could not be deleted.'));
       try { localStorage.removeItem(keyFor(f)); } catch (e) {}
       li.remove();
       $('empty').hidden = files.length > 0;
@@ -374,6 +397,11 @@ addEventListener('resize', () => { if (!textMode) render(); });
 let readerTheme = 'dark';
 setTheme('dark');
 render();
+store('readonly', s => s.getAll())
+  .then(saved => { if (saved.length) addFiles(saved, false); })
+  .catch(() => showError('Your saved PDFs could not be loaded.'));
+// Ask the browser not to clear the saved PDFs when space runs low
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
